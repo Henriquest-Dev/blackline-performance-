@@ -186,7 +186,7 @@ public class MainActivity extends Activity {
         if (media != null) media.stop();
         if (web != null) {
             try { ((ViewGroup) web.getParent()).removeView(web); web.destroy(); } catch (Throwable ignored) { }
-            web = null; webLoaded = false; mapLat = Double.NaN;
+            web = null; webTap = null; webLoaded = false; mapLat = Double.NaN;
         }
         t = T.get(themeId());
         builtTheme = t.id;
@@ -347,7 +347,13 @@ public class MainActivity extends Activity {
         mapArt = new MapArt(this, t, U.px(24));
         f.addView(mapArt, new FrameLayout.LayoutParams(-1, -1));
         web = makeWebMap();
-        f.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        if (web != null) {
+            f.addView(web, new FrameLayout.LayoutParams(-1, -1));
+            View tap = new View(this);
+            tap.setOnClickListener(v -> openMapAt());
+            f.addView(tap, new FrameLayout.LayoutParams(-1, -1));
+            webTap = tap;
+        }
         if (Build.VERSION.SDK_INT >= 21) f.setClipToOutline(true);
 
         LinearLayout top = U.row(this);
@@ -412,7 +418,15 @@ public class MainActivity extends Activity {
 
     private MapArt mapArt;
     private android.webkit.WebView web;
-    private View mapsChip, mapBar;
+    private View mapsChip, mapBar, webTap;
+
+    private void openMapAt() {
+        double lat = Double.isNaN(mapLat) ? BL_LAT : mapLat, lng = Double.isNaN(mapLng) ? BL_LNG : mapLng;
+        String label = myLoc == null ? "(" + enc("Blackline Performance") + ")" : "";
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + lat + "," + lng + "?q=" + lat + "," + lng + label + "&z=15"));
+        if (installed(Catalog.MAPS)) i.setPackage(Catalog.MAPS);
+        if (!start(i)) open(Catalog.MAPS);
+    }
     private boolean webFailed, webLoaded;
     private double mapLat = Double.NaN, mapLng = Double.NaN;
     private android.location.LocationManager lm;
@@ -475,8 +489,12 @@ public class MainActivity extends Activity {
         return w;
     }
 
+    String lastMapHtml; // kept for tests/preview
+
+    private static int r(float dp, float k) { return Math.round(dp * k); }
+
     private String embedUrl(double lat, double lng, int z) {
-        return "https://maps.google.com/maps?q=" + lat + "," + lng + "&z=" + z + "&output=embed&hl=pt-PT";
+        return "https://maps.google.com/maps?ll=" + lat + "," + lng + "&z=" + z + "&output=embed&hl=pt-PT";
     }
 
     private void loadWebMap() {
@@ -489,13 +507,33 @@ public class MainActivity extends Activity {
             if (d[0] < 400) return; // don't reload the map for small moves
         }
         mapLat = lat; mapLng = lng;
-        String filter = t.light ? "none" : "invert(.9) hue-rotate(180deg) saturate(.6) brightness(.95)";
+        // Blackline look: Google's map turned monochrome (dark graphite or light grey), red is only ours.
+        String filter = t.light ? "grayscale(1) brightness(.97) contrast(.92)"
+                : "grayscale(1) invert(.93) brightness(.7) contrast(1.05)";
+        float k = U.S;
+        String card = String.format("#%06X", 0xFFFFFF & t.card), txc = String.format("#%06X", 0xFFFFFF & t.tx);
+        String marker = myLoc != null
+                // the driver
+                ? "<div class='m'><i style='width:" + r(30, k) + "px;height:" + r(30, k) + "px;background:" + (t.light ? "rgba(11,11,12,.14)" : "rgba(255,255,255,.14)") + "'></i>"
+                + "<i style='width:" + r(16, k) + "px;height:" + r(16, k) + "px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4)'></i>"
+                + "<i style='width:" + r(10, k) + "px;height:" + r(10, k) + "px;background:#0B0B0C'></i></div>"
+                // the workshop
+                : "<div class='m'><i style='width:" + r(32, k) + "px;height:" + r(32, k) + "px;background:rgba(225,29,42,.22)'></i>"
+                + "<i style='width:" + r(16, k) + "px;height:" + r(16, k) + "px;background:#E11D2A'></i>"
+                + "<i style='width:" + r(6, k) + "px;height:" + r(6, k) + "px;background:#fff'></i></div>"
+                + "<div class='l' style='margin-top:" + r(24, k) + "px;padding:0 " + r(12, k) + "px;height:" + r(30, k) + "px;line-height:" + r(30, k)
+                + "px;border-radius:" + r(15, k) + "px;font-size:" + r(13, k) + "px;background:" + card + ";color:" + txc + "'>Blackline Performance</div>";
         String html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 + "<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}"
-                + "#w{position:absolute;top:0;left:0;right:0;bottom:0;border-radius:" + Math.round(24 * U.S) + "px;overflow:hidden;background:"
+                + "#w{position:absolute;top:0;left:0;right:0;bottom:0;border-radius:" + r(24, k) + "px;overflow:hidden;background:"
                 + String.format("#%06X", 0xFFFFFF & t.map) + "}"
-                + "iframe{border:0;width:100%;height:100%;-webkit-filter:" + filter + ";filter:" + filter + "}</style></head>"
-                + "<body><div id='w'><iframe src='" + embedUrl(lat, lng, z) + "' allowfullscreen></iframe></div></body></html>";
+                + "iframe{border:0;width:100%;height:100%;pointer-events:none;-webkit-filter:" + filter + ";filter:" + filter + "}"
+                + ".m{position:absolute;left:50%;top:50%;width:0;height:0}"
+                + ".m i{position:absolute;border-radius:50%;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%)}"
+                + ".l{position:absolute;left:50%;top:50%;-webkit-transform:translateX(-50%);transform:translateX(-50%);white-space:nowrap;"
+                + "font-family:sans-serif;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.18)}</style></head>"
+                + "<body><div id='w'><iframe src='" + embedUrl(lat, lng, z) + "'></iframe>" + marker + "</div></body></html>";
+        lastMapHtml = html;
         web.loadDataWithBaseURL("https://blackline.local/", html, "text/html", "utf-8", null);
         webLoaded = true;
     }
@@ -512,6 +550,7 @@ public class MainActivity extends Activity {
             webLoaded = false;
         }
         mapArt.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (webTap != null) webTap.setVisibility(on ? View.VISIBLE : View.GONE);
         if (mapsChip != null) mapsChip.setVisibility(on ? View.VISIBLE : View.GONE);
         if (mapBar != null) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mapBar.getLayoutParams();
@@ -989,6 +1028,14 @@ public class MainActivity extends Activity {
         startOrToast(new Intent(Intent.ACTION_VIEW, Uri.parse(u)));
     }
 
+    static final String BOOKING_URL = "https://blacklineperformance.space/#agendar";
+
+    /** Booking happens on the Blackline website (saved to its database). No browser: WhatsApp instead. */
+    void bookOnline() {
+        if (start(new Intent(Intent.ACTION_VIEW, Uri.parse(BOOKING_URL)))) return;
+        whatsapp("Olá Blackline! Quero marcar um serviço para o meu carro.");
+    }
+
     void web(String u) { startOrToast(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
 
     private int dialogTheme() {
@@ -1120,8 +1167,8 @@ public class MainActivity extends Activity {
         acts.addView(careAction(R.drawable.br_whatsapp, "WhatsApp", "Mensagem directa", false,
                 v -> whatsapp("Olá Blackline! Preciso de ajuda com o meu carro.")), U.lpw(1f));
         acts.addView(U.space(this, 10));
-        acts.addView(careAction(R.drawable.ic_calendar_check, "Marcar serviço", "Revisão ou diagnóstico", false,
-                v -> whatsapp("Olá Blackline! Quero marcar um serviço para o meu carro.")), U.lpw(1f));
+        acts.addView(careAction(R.drawable.ic_calendar_check, "Marcar serviço", "No site da Blackline", false,
+                v -> bookOnline()), U.lpw(1f));
         s.addView(acts, U.lp(-1, U.px(118)));
         s.addView(U.space(this, 14));
 
@@ -1461,7 +1508,7 @@ public class MainActivity extends Activity {
         foot.setPadding(0, U.px(30), 0, U.px(6));
         foot.addView(wordmark(22));
         foot.addView(U.space(this, 10));
-        foot.addView(U.text(this, "Launcher 1.1 · Blackline Performance, Maputo", 12, t.tx3, U.REG));
+        foot.addView(U.text(this, "Launcher 1.2 · Blackline Performance, Maputo", 12, t.tx3, U.REG));
         b.addView(foot, U.lp(-1, -2));
 
         View layer = push(p, false);

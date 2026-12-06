@@ -85,6 +85,11 @@ public class ShotsTest {
             shot(a, "map_offline_" + th);
             net(a, true);
             shot(a, "map_online_" + th);
+            java.lang.reflect.Field hf = MainActivity.class.getDeclaredField("lastMapHtml");
+            hf.setAccessible(true);
+            try (java.io.Writer w = new java.io.OutputStreamWriter(new FileOutputStream(new File(System.getProperty("shots"), "map_" + th + ".html")), "UTF-8")) {
+                w.write(String.valueOf(hf.get(a)));
+            }
         }
     }
 
