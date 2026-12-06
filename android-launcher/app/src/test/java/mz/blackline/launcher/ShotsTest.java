@@ -70,6 +70,24 @@ public class ShotsTest {
     @Test @Config(sdk = 34, qualifiers = "w1024dp-h552dp-land-mdpi")
     public void car1024x600() throws Exception { all("1024x600"); }
 
+    private void net(MainActivity a, boolean on) throws Exception {
+        java.lang.reflect.Field f = MainActivity.class.getDeclaredField("netOk");
+        f.setAccessible(true);
+        f.setBoolean(a, on);
+        call(a, "applyMapMode");
+    }
+
+    @Test @Config(sdk = 34, qualifiers = "w1024dp-h552dp-land-mdpi")
+    public void mapModes() throws Exception {
+        for (String th : new String[]{"noir", "blanc"}) {
+            MainActivity a = start(th, true);
+            net(a, false);
+            shot(a, "map_offline_" + th);
+            net(a, true);
+            shot(a, "map_online_" + th);
+        }
+    }
+
     @Test @Config(sdk = 34, qualifiers = "w1280dp-h672dp-land-mdpi")
     public void car1280x720() throws Exception { start("noir", true); shot(start("rosso", true), "1280x720_rosso_home"); }
 

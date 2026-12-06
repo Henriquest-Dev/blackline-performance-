@@ -71,6 +71,8 @@ public class MainActivity extends Activity {
     static final String TT = "blackline.perfomace";
     static final String PLACE = "Rotunda do Grande Maputo";
     static final String PLACE_QUERY = "Rotunda do Grande Maputo, Maputo, Moçambique";
+    // Rotunda Grande Maputo (Google plus code 5JF2+9F2, Maputo)
+    static final double BL_LAT = -25.826563, BL_LNG = 32.601188;
 
     static final Locale PT = new Locale("pt", "PT");
     static final String[] NOT_FOR_CAR = {"camera", "calculator", "gallery", "photos", "android.email", "android.gm",
@@ -102,6 +104,11 @@ public class MainActivity extends Activity {
             if (!themeId().equals(builtTheme)) build(); else updateClock();
         }
     };
+    private final BroadcastReceiver net = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            updateWifi(); webFailed = false; probeAt = 0; probe(); if (online()) loadWeather();
+        }
+    };
     private final BroadcastReceiver pkgs = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { if (drawerBody != null) fillDrawer(); }
     };
@@ -122,10 +129,11 @@ public class MainActivity extends Activity {
         p.addAction(Intent.ACTION_PACKAGE_CHANGED);
         p.addDataScheme("package");
         registerReceiver(pkgs, p);
+        registerReceiver(net, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
     }
 
     @Override protected void onDestroy() {
-        try { unregisterReceiver(tick); unregisterReceiver(pkgs); } catch (Exception ignored) { }
+        try { unregisterReceiver(tick); unregisterReceiver(pkgs); unregisterReceiver(net); } catch (Exception ignored) { }
         super.onDestroy();
     }
 
@@ -136,10 +144,15 @@ public class MainActivity extends Activity {
         updateWifi();
         loadWeather();
         startMedia();
+        if (web != null) web.onResume();
+        probe();
+        startLocation();
     }
 
     @Override protected void onPause() {
         if (media != null) media.stop();
+        stopLocation();
+        if (web != null) web.onPause();
         super.onPause();
     }
 
@@ -171,6 +184,10 @@ public class MainActivity extends Activity {
 
     private void build() {
         if (media != null) media.stop();
+        if (web != null) {
+            try { ((ViewGroup) web.getParent()).removeView(web); web.destroy(); } catch (Throwable ignored) { }
+            web = null; webLoaded = false; mapLat = Double.NaN;
+        }
         t = T.get(themeId());
         builtTheme = t.id;
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -327,7 +344,11 @@ public class MainActivity extends Activity {
 
     private View mapCard() {
         FrameLayout f = card();
-        f.addView(new MapArt(this, t, U.px(24)), new FrameLayout.LayoutParams(-1, -1));
+        mapArt = new MapArt(this, t, U.px(24));
+        f.addView(mapArt, new FrameLayout.LayoutParams(-1, -1));
+        web = makeWebMap();
+        f.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        if (Build.VERSION.SDK_INT >= 21) f.setClipToOutline(true);
 
         LinearLayout top = U.row(this);
         top.setPadding(U.px(14), U.px(14), U.px(14), 0);
@@ -353,6 +374,14 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        FrameLayout mc = new FrameLayout(this);
+        mapsChip = mc;
+        mc.setBackgroundDrawable(U.round(0xFFFFFFFF, 24, 0x14000000));
+        ImageView gm = U.icon(this, R.drawable.br_googlemaps, 0xFF34A853, 22);
+        mc.addView(gm, new FrameLayout.LayoutParams(U.px(22), U.px(22), Gravity.CENTER));
+        U.press(mapsChip, v -> open(Catalog.MAPS));
+        top.addView(U.space(this, 8));
+        top.addView(mapsChip, U.lp(U.px(48), U.px(48)));
         f.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         LinearLayout bar = U.row(this);
@@ -369,11 +398,185 @@ public class MainActivity extends Activity {
         tx.addView(U.text(this, PLACE, 13, t.tx2, U.REG));
         bar.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(U.space(this, 8));
-        bar.addView(acButton(R.drawable.ic_navigation, "Ir", v -> navigate(PLACE_QUERY)));
+        bar.addView(acButton(R.drawable.ic_navigation, "Ir", v -> goToWorkshop()));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         blp.setMargins(U.px(14), 0, U.px(14), U.px(14));
+        mapBar = bar;
         f.addView(bar, blp);
+        webFailed = false;
+        applyMapMode();
         return f;
+    }
+
+    // ------------------------------------------------------------------ live Google map (online) / Blackline map (offline)
+
+    private MapArt mapArt;
+    private android.webkit.WebView web;
+    private View mapsChip, mapBar;
+    private boolean webFailed, webLoaded;
+    private double mapLat = Double.NaN, mapLng = Double.NaN;
+    private android.location.LocationManager lm;
+    private android.location.Location myLoc;
+
+    private volatile boolean netOk;
+    private long probeAt;
+
+    /** Real internet check (car Wi-Fi without data counts as offline). */
+    private void probe() {
+        if (!online()) { netOk = false; applyMapMode(); return; }
+        if (System.currentTimeMillis() - probeAt < 15000) { applyMapMode(); return; }
+        probeAt = System.currentTimeMillis();
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL("https://www.google.com/generate_204").openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(6000);
+                c.setInstanceFollowRedirects(false);
+                ok = c.getResponseCode() == 204;
+                c.disconnect();
+            } catch (Throwable ignored) { }
+            final boolean r = ok;
+            h.post(() -> { netOk = r; applyMapMode(); });
+        }).start();
+    }
+
+    boolean online() {
+        try {
+            NetworkInfo ni = ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) { return false; }
+    }
+
+    /** Google Maps embed (no API key). Dark themes get a dark map. Links open the Maps app. */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private android.webkit.WebView makeWebMap() {
+        android.webkit.WebView w;
+        try { w = new android.webkit.WebView(this); } catch (Throwable e) { return null; } // no WebView on this unit
+        w.setBackgroundColor(0);
+        w.setVerticalScrollBarEnabled(false);
+        w.setHorizontalScrollBarEnabled(false);
+        android.webkit.WebSettings ws = w.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setSupportMultipleWindows(false);
+        w.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, String url) {
+                if (url.startsWith("https://blackline.local")) return false;
+                web(url); // "Abrir no Maps" etc.: open outside, keep the home screen
+                return true;
+            }
+            @Override public void onReceivedError(android.webkit.WebView v, int code, String d, String url) {
+                webFailed = true;
+                applyMapMode();
+            }
+        });
+        w.setVisibility(View.GONE);
+        return w;
+    }
+
+    private String embedUrl(double lat, double lng, int z) {
+        return "https://maps.google.com/maps?q=" + lat + "," + lng + "&z=" + z + "&output=embed&hl=pt-PT";
+    }
+
+    private void loadWebMap() {
+        if (web == null) return;
+        double lat = BL_LAT, lng = BL_LNG; int z = 14;
+        if (myLoc != null) { lat = myLoc.getLatitude(); lng = myLoc.getLongitude(); z = 15; }
+        if (webLoaded && !Double.isNaN(mapLat)) {
+            float[] d = new float[1];
+            android.location.Location.distanceBetween(mapLat, mapLng, lat, lng, d);
+            if (d[0] < 400) return; // don't reload the map for small moves
+        }
+        mapLat = lat; mapLng = lng;
+        String filter = t.light ? "none" : "invert(.9) hue-rotate(180deg) saturate(.6) brightness(.95)";
+        String html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}"
+                + "#w{position:absolute;top:0;left:0;right:0;bottom:0;border-radius:" + Math.round(24 * U.S) + "px;overflow:hidden;background:"
+                + String.format("#%06X", 0xFFFFFF & t.map) + "}"
+                + "iframe{border:0;width:100%;height:100%;-webkit-filter:" + filter + ";filter:" + filter + "}</style></head>"
+                + "<body><div id='w'><iframe src='" + embedUrl(lat, lng, z) + "' allowfullscreen></iframe></div></body></html>";
+        web.loadDataWithBaseURL("https://blackline.local/", html, "text/html", "utf-8", null);
+        webLoaded = true;
+    }
+
+    /** Online: real Google map. Offline (or the map fails): the drawn map with the Blackline location. */
+    private void applyMapMode() {
+        if (mapArt == null) return;
+        boolean on = web != null && netOk && online() && !webFailed;
+        if (on) {
+            loadWebMap();
+            web.setVisibility(View.VISIBLE);
+        } else if (web != null) {
+            web.setVisibility(View.GONE);
+            webLoaded = false;
+        }
+        mapArt.setVisibility(on ? View.GONE : View.VISIBLE);
+        if (mapsChip != null) mapsChip.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (mapBar != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) mapBar.getLayoutParams();
+            lp.bottomMargin = U.px(on ? 44 : 14); // keep the Google logo and terms visible
+            mapBar.setLayoutParams(lp);
+        }
+    }
+
+    private boolean hasLocPerm() {
+        return Build.VERSION.SDK_INT < 23
+                || checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private final android.location.LocationListener locL = new android.location.LocationListener() {
+        @Override public void onLocationChanged(android.location.Location l) { onLoc(l); }
+        @Override public void onStatusChanged(String p, int s, Bundle b) { }
+        @Override public void onProviderEnabled(String p) { }
+        @Override public void onProviderDisabled(String p) { }
+    };
+
+    private void onLoc(android.location.Location l) {
+        if (l == null) return;
+        if (myLoc == null || l.getTime() >= myLoc.getTime()) myLoc = l;
+        if (web != null && web.getVisibility() == View.VISIBLE) loadWebMap();
+    }
+
+    private void startLocation() {
+        if (!sp.getBoolean("onb", false)) return;
+        if (!hasLocPerm()) {
+            if (Build.VERSION.SDK_INT >= 23 && !sp.getBoolean("askedLoc", false)) {
+                sp.edit().putBoolean("askedLoc", true).apply();
+                requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION}, 7);
+            }
+            return;
+        }
+        try {
+            lm = (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+            for (String pr : lm.getProviders(true)) onLoc(lm.getLastKnownLocation(pr));
+            for (String pr : new String[]{android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.GPS_PROVIDER}) {
+                if (lm.isProviderEnabled(pr)) lm.requestLocationUpdates(pr, 60000, 150, locL);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void stopLocation() {
+        try { if (lm != null) lm.removeUpdates(locL); } catch (Throwable ignored) { }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == 7 && hasLocPerm()) startLocation();
+    }
+
+    void goToWorkshop() {
+        String ll = BL_LAT + "," + BL_LNG;
+        if (installed(Catalog.MAPS)) {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + ll));
+            i.setPackage(Catalog.MAPS);
+            if (start(i)) return;
+        }
+        if (installed(Catalog.WAZE) && start(new Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://waze.com/ul?ll=" + ll + "&navigate=yes")))) return;
+        if (start(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + ll + "?q=" + ll + "(" + enc("Blackline Performance") + ")")))) return;
+        startOrToast(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + ll)));
     }
 
     private View placeChip(int res, String label, String key) {
@@ -925,7 +1128,7 @@ public class MainActivity extends Activity {
         LinearLayout rows = U.col(this);
         rows.setBackgroundDrawable(U.round(t.light ? 0xFFF4F4F2 : 0xFF1E1E21, 20));
         String[] st = openStatus();
-        rows.addView(careRow(R.drawable.ic_map_pin, "Onde estamos", PLACE, "Levar-me lá", v -> navigate(PLACE_QUERY)));
+        rows.addView(careRow(R.drawable.ic_map_pin, "Onde estamos", PLACE, "Levar-me lá", v -> goToWorkshop()));
         rows.addView(divider());
         rows.addView(careRow(R.drawable.ic_clock, "Seg–Sex 07:00–17:00", "Sábado e domingo só por marcação", st[0], null));
         rows.addView(divider());
@@ -1258,7 +1461,7 @@ public class MainActivity extends Activity {
         foot.setPadding(0, U.px(30), 0, U.px(6));
         foot.addView(wordmark(22));
         foot.addView(U.space(this, 10));
-        foot.addView(U.text(this, "Launcher 1.0 · Blackline Performance, Maputo", 12, t.tx3, U.REG));
+        foot.addView(U.text(this, "Launcher 1.1 · Blackline Performance, Maputo", 12, t.tx3, U.REG));
         b.addView(foot, U.lp(-1, -2));
 
         View layer = push(p, false);
@@ -1424,6 +1627,7 @@ public class MainActivity extends Activity {
             if (onbHide) hideNotForCar();
             sp.edit().putBoolean("onb", true).apply();
             pop();
+            startLocation();
         });
         btns.addView(go, new LinearLayout.LayoutParams(0, U.px(54), 1f));
         btns.addView(U.space(this, 12));

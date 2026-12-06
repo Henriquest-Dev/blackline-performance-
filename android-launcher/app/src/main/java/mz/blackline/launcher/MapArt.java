@@ -7,7 +7,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
-/** Lightweight drawn map (no map SDK, no network): streets, the bay, the roundabout where the workshop is, and a route. */
+/** Lightweight drawn map (no map SDK, no network): streets, the bay, and the roundabout where the workshop is (shown offline). */
 final class MapArt extends View {
     private final T t;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -70,15 +70,6 @@ final class MapArt extends View {
         p.setStrokeWidth(U.px(9));
         c.drawCircle(rx, ry, rr, p);
 
-        // route: from the driver up to the roundabout
-        p.setColor(T.RED);
-        p.setStrokeWidth(U.px(5));
-        path.reset();
-        float dy = h * .66f;
-        path.moveTo(w * .40f, dy);
-        path.cubicTo(w * .40f, h * .54f, rx, h * .54f, rx, ry + rr);
-        c.drawPath(path, p);
-
         // workshop pin on the roundabout
         p.setStyle(Paint.Style.FILL);
         p.setColor(U.alpha(T.RED, .22f));
@@ -88,12 +79,16 @@ final class MapArt extends View {
         p.setColor(0xFFFFFFFF);
         c.drawCircle(rx, ry, U.px(3), p);
 
-        // driver position
-        p.setColor(U.alpha(t.light ? T.INK : 0xFFFFFFFF, .14f));
-        c.drawCircle(w * .40f, dy, U.px(15), p);
-        p.setColor(0xFFFFFFFF);
-        c.drawCircle(w * .40f, dy, U.px(8), p);
-        p.setColor(T.INK);
-        c.drawCircle(w * .40f, dy, U.px(5), p);
+        // label
+        String label = "Blackline Performance";
+        p.setTextSize(U.px(13));
+        p.setTypeface(U.MED);
+        float tw = p.measureText(label), ph = U.px(30), pw = tw + U.px(24);
+        float lx = Math.min(Math.max(U.px(8), rx - pw / 2), w - pw - U.px(8)), ly = ry + U.px(24);
+        r.set(lx, ly, lx + pw, ly + ph);
+        p.setColor(t.card);
+        c.drawRoundRect(r, ph / 2, ph / 2, p);
+        p.setColor(t.tx);
+        c.drawText(label, lx + U.px(12), ly + ph / 2 - (p.descent() + p.ascent()) / 2, p);
     }
 }
