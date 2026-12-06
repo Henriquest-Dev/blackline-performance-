@@ -1,0 +1,44 @@
+plugins { id 'com.android.application' }
+
+def ks = rootProject.file('keystore.properties')
+def ksp = new Properties()
+if (ks.exists()) ks.withInputStream { ksp.load(it) }
+
+android {
+    namespace 'mz.blackline.launcher'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'mz.blackline.launcher'
+        minSdk 19
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    signingConfigs {
+        release {
+            if (ks.exists()) {
+                storeFile rootProject.file(ksp['storeFile'])
+                storePassword ksp['storePassword']
+                keyAlias ksp['keyAlias']
+                keyPassword ksp['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (ks.exists()) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+    lint { abortOnError false; checkReleaseBuilds false }
+    testOptions { unitTests { includeAndroidResources = true; all { maxHeapSize = '3g'; systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'; systemProperty 'shots', rootProject.file('shots').absolutePath } } }
+}
+
+dependencies {
+    // tests only: nothing here goes into the APK
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
