@@ -52,18 +52,20 @@ canvas{width:100%;height:100%}
   <p class="sub">Lixo, varrer e roleta. <span id="today"></span></p>
 
   <section>
-    <h2>🗑️ Lixo <small id="lixoWeek"></small></h2>
-    <div class="now"><div class="lbl">Esta semana</div><div class="who" id="lixoNow"></div></div>
-    <ol id="lixoList"></ol>
-    <p class="note">Roda uma dupla por semana, pela ordem da lista.</p>
+    <h2>🗑️ Lixo
+      <span class="nav"><button class="prev" aria-label="Semana anterior">‹</button><small class="weekLbl"></small><button class="next" aria-label="Semana seguinte">›</button></span>
+    </h2>
+    <div class="now"><div class="lbl">Hoje deita o lixo</div><div class="who" id="lixoNow"></div></div>
+    <div id="lixo"></div>
+    <p class="note">✓ = já deitou · ✗ = falhou · sem marca = ainda vai deitar. Toca outra vez para desmarcar.</p>
   </section>
 
   <section>
     <h2>🧹 Varrer
-      <span class="nav"><button id="prev" aria-label="Semana anterior">‹</button><small id="weekLbl"></small><button id="next" aria-label="Semana seguinte">›</button></span>
+      <span class="nav"><button class="prev" aria-label="Semana anterior">‹</button><small class="weekLbl"></small><button class="next" aria-label="Semana seguinte">›</button></span>
     </h2>
     <div id="varrer"></div>
-    <p class="note">✓ = fez · ✗ = falhou. Toca outra vez para desmarcar. Fica guardado neste telemóvel.</p>
+    <p class="note">✓ = já varreu · ✗ = falhou · sem marca = ainda vai varrer. As marcas ficam guardadas neste telemóvel.</p>
   </section>
 
   <section>
@@ -78,33 +80,27 @@ canvas{width:100%;height:100%}
   </section>
 </main>
 <script>
-const LIXO=[["Dário","Salomão"],["Willy","Leo"],["Frank","Tio Costa"],["Henrique","Nando"],["Pipito","mais alguém"]];
+const LIXO=[["Segunda","Dário e Salomão"],["Terça","Willy e Leo"],["Quarta","Frank e Tio Costa"],["Quinta","Henrique e Nando"],["Sexta","Pipito e mais alguém"]];
 const VARRER=[["Segunda","Nando e Henrique"],["Terça","Willy e Leo"],["Quarta","Frank e Tio Costa"],["Quinta","Dário e Salomão"],["Sexta","Pipito e mais alguém"]];
 const NAMES=["Dário","Salomão","Willy","Leo","Frank","Tio Costa","Henrique","Nando","Pipito"];
-const START=new Date(2026,11,21); // segunda-feira da 1.ª semana (Dário e Salomão)
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const monday=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()-((x.getDay()+6)%7));return x};
 const fmt=d=>d.toLocaleDateString('pt-PT',{day:'2-digit',month:'2-digit'});
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const now=new Date();document.getElementById('today').textContent='Hoje: '+now.toLocaleDateString('pt-PT',{weekday:'long',day:'numeric',month:'long'});
-// Lixo
-const wk=Math.floor((monday(now)-START)/6048e5);const idx=((wk%LIXO.length)+LIXO.length)%LIXO.length;
-document.getElementById('lixoNow').textContent=LIXO[idx].join(' e ');
-const m0=monday(now),m1=new Date(m0);m1.setDate(m1.getDate()+4);
-document.getElementById('lixoWeek').textContent=fmt(m0)+' – '+fmt(m1);
-document.getElementById('lixoList').innerHTML=LIXO.map((p,i)=>`<li class="${i===idx?'cur':''}">${p.join(' e ')}</li>`).join('');
-// Varrer
-let off=0;const marks=store.get('bl_varrer',{});
-function renderV(){
-  const m=monday(now);m.setDate(m.getDate()+off*7);const end=new Date(m);end.setDate(end.getDate()+4);
-  document.getElementById('weekLbl').textContent=fmt(m)+'–'+fmt(end);
-  const todayKey=new Date(now.getFullYear(),now.getMonth(),now.getDate()).toDateString();
-  document.getElementById('varrer').innerHTML=VARRER.map(([d,n],i)=>{
-    const dt=new Date(m);dt.setDate(dt.getDate()+i);const k=dt.toISOString().slice(0,10);const s=marks[k]||'';
-    return `<div class="row ${s} ${dt.toDateString()===todayKey?'today':''}"><span class="day">${d}<br><small style="color:var(--muted);font-weight:400">${fmt(dt)}</small></span><span class="names">${n}</span><span class="btns"><button data-k="${k}" data-s="done" class="${s==='done'?'on-ok':''}" aria-label="Fez">✓</button><button data-k="${k}" data-s="fail" class="${s==='fail'?'on-fail':''}" aria-label="Falhou">✗</button></span></div>`}).join('');
+const wd=(now.getDay()+6)%7;document.getElementById('lixoNow').textContent=wd<5?LIXO[wd][1]:'Fim de semana: ninguém';
+let off=0;const M={lixo:store.get('bl_lixo',{}),varrer:store.get('bl_varrer',{})};
+function render(id,list){
+  const m=monday(now);m.setDate(m.getDate()+off*7);const todayKey=iso(now);
+  document.getElementById(id).innerHTML=list.map(([d,n],i)=>{
+    const dt=new Date(m);dt.setDate(dt.getDate()+i);const k=iso(dt);const s=M[id][k]||'';
+    const st=s==='done'?'já fez':s==='fail'?'falhou':(k<todayKey?'sem marca':k===todayKey?'hoje':'ainda vai');
+    return `<div class="row ${s} ${k===todayKey?'today':''}"><span class="day">${d}<br><small style="color:var(--muted);font-weight:400">${fmt(dt)} · ${st}</small></span><span class="names">${n}</span><span class="btns"><button data-id="${id}" data-k="${k}" data-s="done" class="${s==='done'?'on-ok':''}" aria-label="Fez">✓</button><button data-id="${id}" data-k="${k}" data-s="fail" class="${s==='fail'?'on-fail':''}" aria-label="Falhou">✗</button></span></div>`}).join('');
 }
-document.getElementById('varrer').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.k,s=b.dataset.s;marks[k]=marks[k]===s?'':s;if(!marks[k])delete marks[k];store.set('bl_varrer',marks);renderV()});
-document.getElementById('prev').onclick=()=>{off--;renderV()};document.getElementById('next').onclick=()=>{off++;renderV()};
-renderV();
+function renderAll(){const m=monday(now);m.setDate(m.getDate()+off*7);const e=new Date(m);e.setDate(e.getDate()+4);document.querySelectorAll('.weekLbl').forEach(x=>x.textContent=fmt(m)+'–'+fmt(e));render('lixo',LIXO);render('varrer',VARRER)}
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-k]');if(b){const id=b.dataset.id,k=b.dataset.k,s=b.dataset.s;M[id][k]===s?delete M[id][k]:M[id][k]=s;store.set('bl_'+id,M[id]);renderAll();return}
+  if(e.target.closest('.prev')){off--;renderAll()}else if(e.target.closest('.next')){off++;renderAll()}});
+renderAll();
 // Roleta
 const off2=new Set(store.get('bl_roleta_off',[]));const cv=document.getElementById('wheel'),cx=cv.getContext('2d');let rot=0,spinning=false;
 const active=()=>NAMES.filter(n=>!off2.has(n));
